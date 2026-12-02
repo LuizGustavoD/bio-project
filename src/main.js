@@ -1282,63 +1282,141 @@ let beatPulse = 0;
 function beat() { beatPulse = 1; const ic = $('#heartIcon'); ic.classList.remove('beat'); void ic.offsetWidth; ic.classList.add('beat'); }
 
 // ======================= GRÁFICO =======================
-const chart = { cv: $('#chart'), ctx: null };
+const chart = { cv: $('#chart'), ctx: null, tip: $('#chartTip'), leg: $('#evLegend'), evKey: '', hover: -1, markers: [] };
 function chartSize() { const r = chart.cv.getBoundingClientRect(); const dpr = Math.min(2, window.devicePixelRatio || 1); chart.cv.width = Math.max(10, r.width * dpr); chart.cv.height = Math.max(10, r.height * dpr); chart.ctx = chart.cv.getContext('2d'); chart.dpr = dpr; }
+function updateEvLegend(items) {
+  const key = items.map((it) => `${it.idx}:${it.label}`).join('|');
+  if (key === chart.evKey) return;
+  chart.evKey = key;
+  if (!chart.leg) return;
+  if (!items.length) { chart.leg.innerHTML = ''; chart.leg.classList.remove('show'); return; }
+  chart.leg.innerHTML = '';
+  for (const it of items) {
+    const sp = document.createElement('span');
+    if (it.isStim) sp.className = 'stim';
+    sp.dataset.idx = String(it.idx);
+    const b = document.createElement('b'); b.textContent = String(it.num);
+    sp.appendChild(b);
+    sp.appendChild(document.createTextNode(it.label));
+    sp.addEventListener('mouseenter', () => { chart.hover = it.idx; });
+    sp.addEventListener('mouseleave', () => { if (chart.hover === it.idx) chart.hover = -1; });
+    chart.leg.appendChild(sp);
+  }
+  chart.leg.classList.add('show');
+}
+chart.cv.addEventListener('mousemove', (e) => {
+  if (!chart.markers.length || !chart.dpr) return;
+  const r = chart.cv.getBoundingClientRect();
+  const mx = (e.clientX - r.left) * chart.dpr, my = (e.clientY - r.top) * chart.dpr;
+  let best = -1, bestD = 18 * chart.dpr;
+  for (const mk of chart.markers) {
+    const dBadge = Math.hypot(mx - mk.bx, my - mk.by);
+    const dLine = my >= mk.by ? Math.abs(mx - mk.x) : 1e9;
+    const d = Math.min(dBadge, dLine < 8 * chart.dpr ? dLine + 4 * chart.dpr : 1e9);
+    if (d < bestD) { bestD = d; best = mk.idx; }
+  }
+  chart.hover = best;
+  if (chart.tip) {
+    const mk = best >= 0 ? chart.markers.find((m) => m.idx === best) : null;
+    if (mk) {
+      const tSec = Math.max(0, mk.t);
+      const tFmt = tSec >= 120 ? `${(tSec / 60).toFixed(1).replace('.', ',')} min` : `${tSec.toFixed(tSec % 1 ? 1 : 0).replace('.', ',')}s`;
+      chart.tip.textContent = `${mk.num} · ${mk.label} (${tFmt})`;
+      const hw = chart.tip.offsetWidth / 2 + 6;
+      const tipX = Math.min(Math.max(mk.bx / chart.dpr, hw), Math.max(hw, r.width - hw));
+      chart.tip.style.left = `${tipX}px`;
+      chart.tip.style.top = `${mk.by / chart.dpr + 9}px`;
+      chart.tip.classList.add('show');
+    } else chart.tip.classList.remove('show');
+  }
+  if (chart.leg) chart.leg.querySelectorAll('span').forEach((s) => s.classList.toggle('hi', Number(s.dataset.idx) === best));
+});
+chart.cv.addEventListener('mouseleave', () => {
+  chart.hover = -1;
+  if (chart.tip) chart.tip.classList.remove('show');
+  if (chart.leg) chart.leg.querySelectorAll('span.hi').forEach((s) => s.classList.remove('hi'));
+});
 function chartDraw() {
   const VT = sim.sc?.interactive ? Math.min(SIM_TOTAL, Math.max(60, Math.ceil(sim.t * 1.12 / 10) * 10)) : SIM_TOTAL;
   const TS = [5, 10, 15, 30, 60, 120, 300].find((k) => VT / k <= 9) || 600;
   const { ctx, cv, dpr } = chart; if (!ctx) return; const W = cv.width, H = cv.height;
   ctx.clearRect(0, 0, W, H);
-  const m = { l: 38 * dpr, r: 14 * dpr, t: 46 * dpr, b: 24 * dpr }; const pw = W - m.l - m.r, ph = H - m.t - m.b;
-  const X = (t) => m.l + (t / VT) * pw; let Y = (v) => m.t + ph - (v / 100) * ph;
+  const m = { l: 42 * dpr, r: 14 * dpr, t: 22 * dpr, b: 22 * dpr };
+  const pw = Math.max(10, W - m.l - m.r), ph = Math.max(18 * dpr, H - m.t - m.b);
+  const X = (t) => m.l + (t / VT) * pw;
+  const Y = (v) => m.t + ph - (v / 100) * ph;
+  const phCss = ph / dpr;
+  const yTicks = phCss >= 70 ? [0, 25, 50, 75, 100] : phCss >= 36 ? [0, 50, 100] : [0, 100];
   ctx.font = `${10.5 * dpr}px Inter, system-ui, sans-serif`; ctx.textBaseline = 'middle';
-  for (const v of [0, 25, 50, 75, 100]) {
+  for (const v of yTicks) {
     ctx.strokeStyle = v === 0 ? '#D5DAE1' : '#EEF1F4'; ctx.lineWidth = dpr; ctx.beginPath(); ctx.moveTo(m.l, Y(v)); ctx.lineTo(W - m.r, Y(v)); ctx.stroke();
     ctx.fillStyle = '#98A2B0'; ctx.textAlign = 'right'; ctx.fillText(String(v), m.l - 7 * dpr, Y(v));
   }
   ctx.textAlign = 'center'; ctx.textBaseline = 'top';
-  for (let t = 0; t <= VT; t += TS) { ctx.fillStyle = '#98A2B0'; ctx.fillText(t >= 120 && TS >= 30 ? (t / 60) + ' min' : t + 's', X(t), H - m.b + 7 * dpr); }
-  ctx.save(); ctx.translate(11 * dpr, m.t + ph / 2); ctx.rotate(-Math.PI / 2); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#98A2B0'; ctx.fillText('Índice de atividade', 0, 0); ctx.restore();
-  if (!sim.sc) return;
-  // eventos
+  for (let t = 0; t <= VT; t += TS) { ctx.fillStyle = '#98A2B0'; ctx.fillText(t >= 120 && TS >= 30 ? (t / 60) + ' min' : t + 's', X(t), m.t + ph + 6 * dpr); }
+  const yTitle = phCss >= 92 ? 'Índice de atividade' : phCss >= 54 ? 'Atividade' : '';
+  if (yTitle) {
+    ctx.save();
+    ctx.font = `${10 * dpr}px Inter, system-ui, sans-serif`;
+    const lw = ctx.measureText(yTitle).width;
+    const cy = Math.min(Math.max(m.t + ph / 2, lw / 2 + 4 * dpr), H - lw / 2 - 4 * dpr);
+    ctx.translate(11 * dpr, cy); ctx.rotate(-Math.PI / 2); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#98A2B0'; ctx.fillText(yTitle, 0, 0);
+    ctx.restore();
+  }
+  if (!sim.sc) { chart.markers = []; chart.hover = -1; if (chart.tip) chart.tip.classList.remove('show'); updateEvLegend([]); return; }
+  ctx.fillStyle = 'rgba(152,162,176,0.07)'; ctx.fillRect(m.l, m.t, Math.max(0, X(STIM_AT) - m.l), ph);
+  // eventos com marcadores numerados compactos (sem roubar altura do gráfico)
   const ev = sim.sc.events; const ts = sim.t - STIM_AT;
-  // rótulos acima de cada marcação, sem sobreposição (linhas extras quando necessário)
-  ctx.font = `500 ${10 * dpr}px Inter, system-ui, sans-serif`;
-  const rows = []; const boxes = [];
+  const visible = [];
+  ctx.font = `600 ${9.5 * dpr}px Inter, system-ui, sans-serif`;
   ev.forEach(([t, label], i) => {
-    if (ts < t) return; const x = X(STIM_AT + t); const isStim = i === 0;
-    ctx.font = `${isStim ? 600 : 500} ${10 * dpr}px Inter, system-ui, sans-serif`;
-    const tw = ctx.measureText(label).width + 12 * dpr;
-    let bx = Math.min(Math.max(x - tw / 2, m.l), W - m.r - tw);
-    let row = 0; while (rows[row] && rows[row].some(([a, b2]) => bx < b2 + 5 * dpr && bx + tw > a - 5 * dpr)) row++;
-    if (row > 2) { boxes.push({ x, row: -1, isStim }); return; }
-    (rows[row] = rows[row] || []).push([bx, bx + tw]); boxes.push({ x, bx, tw, row, label, isStim });
+    if (ts < t) return;
+    const num = visible.length + 1;
+    const x = X(STIM_AT + t);
+    const isStim = i === 0;
+    const bw = Math.max(15 * dpr, ctx.measureText(String(num)).width + 8 * dpr);
+    visible.push({ idx: i, num, t, x, bx: Math.min(Math.max(x, m.l + bw / 2), W - m.r - bw / 2), by: 10 * dpr, bw, label, isStim });
   });
-  const nRows = Math.max(1, rows.length); const rowH = 20 * dpr;
-  m.t = 6 * dpr + nRows * rowH + 6 * dpr; const ph2 = H - m.t - m.b;
-  const Y2 = (v) => m.t + ph2 - (v / 100) * ph2;
-  // redesenha a grade com o topo ajustado
-  ctx.clearRect(0, 0, W, H);
-  ctx.font = `${10.5 * dpr}px Inter, system-ui, sans-serif`; ctx.textBaseline = 'middle';
-  for (const v of [0, 25, 50, 75, 100]) {
-    ctx.strokeStyle = v === 0 ? '#D5DAE1' : '#EEF1F4'; ctx.lineWidth = dpr; ctx.beginPath(); ctx.moveTo(m.l, Y2(v)); ctx.lineTo(W - m.r, Y2(v)); ctx.stroke();
-    ctx.fillStyle = '#98A2B0'; ctx.textAlign = 'right'; ctx.fillText(String(v), m.l - 7 * dpr, Y2(v));
+  const gap = 3 * dpr;
+  for (let i = 1; i < visible.length; i++) {
+    const p = visible[i - 1], c = visible[i];
+    const minX = p.bx + (p.bw + c.bw) / 2 + gap;
+    if (c.bx < minX) c.bx = minX;
   }
-  ctx.textAlign = 'center'; ctx.textBaseline = 'top';
-  for (let t = 0; t <= VT; t += TS) { ctx.fillStyle = '#98A2B0'; ctx.fillText(t >= 120 && TS >= 30 ? (t / 60) + ' min' : t + 's', X(t), H - m.b + 7 * dpr); }
-  ctx.save(); ctx.translate(11 * dpr, m.t + ph2 / 2); ctx.rotate(-Math.PI / 2); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = '#98A2B0'; ctx.fillText('Índice de atividade', 0, 0); ctx.restore();
-  ctx.fillStyle = 'rgba(152,162,176,0.07)'; ctx.fillRect(m.l, m.t, X(STIM_AT) - m.l, ph2);
-  for (const bx of boxes) {
-    if (bx.row < 0) { ctx.strokeStyle = 'rgba(80,90,105,0.35)'; ctx.lineWidth = dpr; ctx.setLineDash([3 * dpr, 4 * dpr]); ctx.beginPath(); ctx.moveTo(bx.x, m.t); ctx.lineTo(bx.x, m.t + ph2); ctx.stroke(); ctx.setLineDash([]); continue; }
-    const lbY = 6 * dpr + bx.row * rowH;
-    ctx.strokeStyle = bx.isStim ? '#D93A4A' : 'rgba(80,90,105,0.45)'; ctx.lineWidth = (bx.isStim ? 1.6 : 1) * dpr; ctx.setLineDash(bx.isStim ? [] : [4 * dpr, 4 * dpr]);
-    ctx.beginPath(); ctx.moveTo(bx.x, lbY + 17 * dpr); ctx.lineTo(bx.x, m.t + ph2); ctx.stroke(); ctx.setLineDash([]);
-    ctx.font = `${bx.isStim ? 600 : 500} ${10 * dpr}px Inter, system-ui, sans-serif`;
-    ctx.fillStyle = bx.isStim ? '#D93A4A' : '#FFFFFF'; ctx.strokeStyle = bx.isStim ? '#D93A4A' : '#D5DAE1'; ctx.lineWidth = dpr;
-    roundRect(ctx, bx.bx, lbY, bx.tw, 17 * dpr, 4 * dpr); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = bx.isStim ? '#FFFFFF' : '#4B5563'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(bx.label, bx.bx + 6 * dpr, lbY + 8.5 * dpr);
+  if (visible.length) {
+    const last = visible[visible.length - 1];
+    const maxR = W - m.r - last.bw / 2;
+    if (last.bx > maxR) {
+      last.bx = maxR;
+      for (let i = visible.length - 2; i >= 0; i--) {
+        const c = visible[i], n = visible[i + 1];
+        const maxX = n.bx - (c.bw + n.bw) / 2 - gap;
+        if (c.bx > maxX) c.bx = Math.max(m.l + c.bw / 2, maxX);
+      }
+    }
   }
-  Y = Y2;
+  chart.markers = visible;
+  updateEvLegend(visible);
+  const bh = 15 * dpr;
+  for (const mk of visible) {
+    const hi = chart.hover === mk.idx;
+    ctx.strokeStyle = mk.isStim ? '#D93A4A' : hi ? '#1D2433' : 'rgba(80,90,105,0.45)';
+    ctx.lineWidth = (mk.isStim ? 1.6 : hi ? 1.5 : 1) * dpr;
+    ctx.setLineDash(mk.isStim || hi ? [] : [4 * dpr, 4 * dpr]);
+    ctx.beginPath();
+    ctx.moveTo(mk.bx, mk.by + bh / 2);
+    if (Math.abs(mk.bx - mk.x) > 1 * dpr) ctx.lineTo(mk.x, m.t + 2 * dpr);
+    ctx.lineTo(mk.x, m.t + ph);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    const bx0 = mk.bx - mk.bw / 2, by0 = mk.by - bh / 2;
+    ctx.fillStyle = mk.isStim ? '#D93A4A' : hi ? '#1D2433' : '#475467';
+    roundRect(ctx, bx0, by0, mk.bw, bh, bh / 2); ctx.fill();
+    if (hi) { ctx.strokeStyle = mk.isStim ? '#B42318' : '#101828'; ctx.lineWidth = 1.4 * dpr; ctx.stroke(); }
+    ctx.fillStyle = '#FFFFFF'; ctx.font = `600 ${9.5 * dpr}px Inter, system-ui, sans-serif`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(String(mk.num), mk.bx, mk.by + 0.5 * dpr);
+  }
   // séries
   const series = [[1, '#EA7317'], [2, '#1F9D63']];
   for (const [j, col] of series) {
@@ -1349,12 +1427,12 @@ function chartDraw() {
     if (last) { ctx.fillStyle = col; ctx.beginPath(); ctx.arc(X(last[0]), Y(last[j]), 3.4 * dpr, 0, Math.PI * 2); ctx.fill(); }
     // área suave
     if (sim.data.length > 1) {
-      const g = ctx.createLinearGradient(0, m.t, 0, m.t + ph2); g.addColorStop(0, col + '22'); g.addColorStop(1, col + '00');
+      const g = ctx.createLinearGradient(0, m.t, 0, m.t + ph); g.addColorStop(0, col + '22'); g.addColorStop(1, col + '00');
       ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(X(sim.data[0][0]), Y(0)); sim.data.forEach((d) => ctx.lineTo(X(d[0]), Y(d[j]))); ctx.lineTo(X(last[0]), Y(0)); ctx.closePath(); ctx.fill();
     }
   }
   // cursor de tempo
-  if (sim.running) { ctx.strokeStyle = 'rgba(30,40,55,0.18)'; ctx.lineWidth = dpr; ctx.beginPath(); ctx.moveTo(X(sim.t), m.t); ctx.lineTo(X(sim.t), m.t + ph2); ctx.stroke(); }
+  if (sim.running) { ctx.strokeStyle = 'rgba(30,40,55,0.18)'; ctx.lineWidth = dpr; ctx.beginPath(); ctx.moveTo(X(sim.t), m.t); ctx.lineTo(X(sim.t), m.t + ph); ctx.stroke(); }
 }
 function roundRect(ctx, x, y, w, h, r) { ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); }
 
