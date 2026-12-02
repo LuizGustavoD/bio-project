@@ -1,0 +1,17 @@
+{
+  "name": "fisiosim3d",
+  "version": "1.0.0",
+  "private": true,
+  "description": "FisioSim 3D: simulador interativo do sistema nervoso autônomo",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "three": "^0.170.0",
+    "three-mesh-bvh": "^0.8.3"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}
